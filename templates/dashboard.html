@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Plant Chamber Dashboard</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+    }
+    .page {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 10px;
+    }
+    .gauges-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 16px;
+      margin-top: 20px;
+    }
+    .gauge {
+      width: 160px;
+      height: 160px;
+    }
+    .control {
+      margin: 10px 0;
+      padding: 10px;
+      border: 1px solid #ccc;
+    }
+    .status {
+      font-weight: bold;
+      color: #333;
+    }
+    .controls-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .control-row {
+      display: grid;
+      grid-template-columns: 100px auto auto;
+      gap: 8px;
+      align-items: center;
+    }
+    .control-row span {
+      font-weight: 600;
+    }
+    @media (max-width: 600px) {
+      .gauge {
+        width: 140px;
+        height: 140px;
+      }
+    }
+  </style>
+</head>
+<body>
+<div class="page">
+  <h1>🌱 Plant Chamber Dashboard</h1>
+
+  <div class="control">
+    <h3>Latest Camera Snapshot</h3>
+    <img
+      id="snapshot"
+      src="/camera?timestamp=0"
+      alt="Latest static snapshot"
+      style="max-width: 100%; height: auto; border-radius: 8px;">
+    <br>
+    <button onclick="refreshSnapshot()">Refresh Image</button>
+  </div>
+
+  <div class="control">
+    <label>Auto Mode: <span id="auto_status" class="status">ON</span></label>
+    <button onclick="toggleAuto()">Toggle</button>
+    <select id="plant_select" onchange="changePlant()">
+      <option value="Tomato">Tomato</option>
+      <option value="Lettuce">Lettuce</option>
+      <option value="Basil">Basil</option>
+    </select>
+  </div>
+
+  <div id="gauges" class="gauges-row">
+    <div class="gauge" id="temp_gauge"></div>
+    <div class="gauge" id="humidity_gauge"></div>
+    <div class="gauge" id="soil1_gauge"></div>
+    <div class="gauge" id="soil2_gauge"></div>
+    <div class="gauge" id="light_gauge"></div>
+  </div>
+
+  <div class="control controls-grid">
+  <h3>Manual Controls</h3>
+
+  <div class="control-row">
+    <span>Light</span>
+    <button onclick="controlDevice('light', true)">ON</button>
+    <button onclick="controlDevice('light', false)">OFF</button>
+  </div>
+
+  <div class="control-row">
+    <span>Fan</span>
+    <button onclick="controlDevice('fan', true)">ON</button>
+    <button onclick="controlDevice('fan', false)">OFF</button>
+  </div>
+
+  <div class="control-row">
+    <span>Pump 1</span>
+    <button onclick="controlDevice('pump1', true)">ON</button>
+    <button onclick="controlDevice('pump1', false)">OFF</button>
+  </div>
+
+  <div class="control-row">
+    <span>Pump 2</span>
+    <button onclick="controlDevice('pump2', true)">ON</button>
+    <button onclick="controlDevice('pump2', false)">OFF</button>
+  </div>
+
+  <div class="control-row">
+    <span>Humidifier</span>
+    <button onclick="controlDevice('humidifier', true)">ON</button>
+    <button onclick="controlDevice('humidifier', false)">OFF</button>
+  </div>
+</div>
+
+<div class="control controls-grid">
+  <h3>Test Auto Logic (Manual Values)</h3>
+
+  <div class="control-row">
+    <label for="m_temp">Temp (°C)</label>
+    <input id="m_temp" type="number" step="0.1">
+  </div>
+
+  <div class="control-row">
+    <label for="m_hum">Humidity %</label>
+    <input id="m_hum" type="number" step="0.1">
+  </div>
+
+  <div class="control-row">
+    <label for="m_soil1">Soil 1 %</label>
+    <input id="m_soil1" type="number" step="0.1">
+  </div>
+
+  <div class="control-row">
+    <label for="m_soil2">Soil 2 %</label>
+    <input id="m_soil2" type="number" step="0.1">
+  </div>
+
+  <div class="control-row">
+    <button onclick="sendManual()">Apply Manual</button>
+    <button onclick="exitManual()">Back to Real Sensors</button>
+  </div>
+</div>
+
+  <div id="graph" style="width:100%;height:400px;"></div>
+</div>
+
+<script>
+  const socket = io();
+  let autoMode = true;
+  let graphTemps = [];
+  let graphHums = [];
+  let graphTimes = [];
+
+  socket.on('connect', () => {
+    console.log('socket connected');
+  });
+
+  socket.on('sensor_data', (data) => {
+    console.log('SENSOR', data);
+    updateGauges(data);
+    updateGraph(data);
+    document.getElementById('auto_status').textContent = autoMode ? 'ON' : 'OFF';
+  });
+
+  function gaugeLayout() {
+    return {
+      margin: {t: 30, b: 10, l: 10, r: 10},
+      width: 160,
+      height: 160,
+      paper_bgcolor: 'rgba(0,0,0,0)'
+    };
+  }
+
+  function updateGauges(data) {
+    Plotly.newPlot('temp_gauge', [{
+      type: 'indicator',
+      mode: 'gauge+number',
+      value: data.temp,
+      title: {text: 'Temp (°C)'},
+      gauge: {axis: {range: [0, 50]}}
+    }], gaugeLayout());
+
+    Plotly.newPlot('humidity_gauge', [{
+      type: 'indicator',
+      mode: 'gauge+number',
+      value: data.humidity,
+      title: {text: 'Humidity %'},
+      gauge: {axis: {range: [0, 100]}}
+    }], gaugeLayout());
+
+    Plotly.newPlot('soil1_gauge', [{
+      type: 'indicator',
+      mode: 'gauge+number',
+      value: data.soil1,
+      title: {text: 'Soil 1 %'},
+      gauge: {axis: {range: [0, 100]}}
+    }], gaugeLayout());
+
+    Plotly.newPlot('soil2_gauge', [{
+      type: 'indicator',
+      mode: 'gauge+number',
+      value: data.soil2,
+      title: {text: 'Soil 2 %'},
+      gauge: {axis: {range: [0, 100]}}
+    }], gaugeLayout());
+
+    Plotly.newPlot('light_gauge', [{
+      type: 'indicator',
+      mode: 'gauge+number',
+      value: data.light,
+      title: {text: 'Light %'},
+      gauge: {axis: {range: [0, 100]}}
+    }], gaugeLayout());
+  }
+
+  function updateGraph(data) {
+    const t = new Date(data.timestamp);
+    graphTimes.push(t);
+    graphTemps.push(data.temp);
+    graphHums.push(data.humidity);
+
+    Plotly.newPlot('graph', [
+      {
+        x: graphTimes,
+        y: graphTemps,
+        mode: 'lines',
+        name: 'Temp (°C)'
+      },
+      {
+        x: graphTimes,
+        y: graphHums,
+        mode: 'lines',
+        name: 'Humidity %',
+        yaxis: 'y2'
+      }
+    ], {
+      margin: {t: 30},
+      yaxis: {title: 'Temp (°C)'},
+      yaxis2: {
+        title: 'Humidity %',
+        overlaying: 'y',
+        side: 'right',
+        range: [0, 100]
+      }
+    });
+  }
+
+  function toggleAuto() {
+    autoMode = !autoMode;
+    socket.emit('toggle_auto', {enabled: autoMode});
+    document.getElementById('auto_status').textContent = autoMode ? 'ON' : 'OFF';
+  }
+
+  function controlDevice(device, state) {
+    socket.emit('control_device', {device: device, state: state});
+  }
+
+  function changePlant() {
+    const plant = document.getElementById('plant_select').value;
+    socket.emit('change_plant', {plant: plant});
+  }
+
+  function sendManual() {
+    socket.emit("set_manual_values", {
+      temp: parseFloat(document.getElementById("m_temp").value) || null,
+      humidity: parseFloat(document.getElementById("m_hum").value) || null,
+      soil1: parseFloat(document.getElementById("m_soil1").value) || null,
+      soil1: parseFloat(document.getElementById("m_soil1").value) || null
+    });
+  }
+
+  function exitManual() {
+    socket.emit("exit_manual_mode");
+  }
+
+  function refreshSnapshot() {
+    const img = document.getElementById('snapshot');
+    img.src = '/camera?timestamp=' + new Date().getTime();
+  }
+</script>
+</body>
+</html>
+
